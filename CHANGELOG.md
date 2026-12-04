@@ -3,6 +3,16 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.4.0] - 2026-12-04
+
+### Cambiado
+- Skin «Vitrina», al estilo Apple y hermano del de Codex: modo oscuro (predeterminado) y claro con revelado circular desde el botón de sol o luna, dos losas grises sobre blanco, títulos grandes, control segmentado, lista agrupada para la calidad y la carpeta, menú de calidad como los de macOS, barras de desplazamiento finas, semáforo a la derecha y botones en píldora. El azul es el color de acción; verde, naranja y rojo marcan lista, procesando y error.
+- Textos con mayúscula inicial y MP3/MP4 en mayúsculas, en los 8 idiomas.
+- Con «Solo audio MP3», la calidad se apaga en su lugar en vez de desaparecer.
+
+### Quitado
+- La tipografía Space Mono.
+
 ## [1.3.2] - 2026-10-22
 
 ### Seguridad

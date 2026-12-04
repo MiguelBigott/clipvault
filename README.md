@@ -6,7 +6,7 @@
 
 > Descargador de **video y audio** para Windows: pegas un enlace y obtienes el MP4 o el MP3 con su portada y metadatos, sin consola ni comandos.
 
-[![Versión](https://img.shields.io/badge/versión-v1.3.1-c8483a)](CHANGELOG.md)
+[![Versión](https://img.shields.io/badge/versión-v1.4.0-c8483a)](CHANGELOG.md)
 [![CI](https://github.com/MiguelBigott/clipvault/actions/workflows/ci.yml/badge.svg)](https://github.com/MiguelBigott/clipvault/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![Windows](https://img.shields.io/badge/Windows-10%20·%2011-0078D4)](#-instalación)
@@ -107,4 +107,4 @@ Los componentes de terceros conservan sus licencias: FFmpeg (GPL 3, con dónde c
 
 **Creado por Miguel Bigott.** Antes se llamaba Omnissiah (hasta la 1.2.0).
 
-Incluye [FFmpeg](https://ffmpeg.org) (GPL, licencia en `componentes/LICENSE-FFmpeg.txt`), [Deno](https://deno.com) (MIT) y las tipografías [Inter](https://fonts.google.com/specimen/Inter) y [Space Mono](https://fonts.google.com/specimen/Space+Mono) (SIL Open Font License, ver `web/fonts/`).
+Incluye [FFmpeg](https://ffmpeg.org) (GPL, licencia en `componentes/LICENSE-FFmpeg.txt`), [Deno](https://deno.com) (MIT) y la tipografía [Inter](https://fonts.google.com/specimen/Inter) (SIL Open Font License, ver `web/fonts/`).
