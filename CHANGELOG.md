@@ -3,6 +3,12 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.4.1] - 2026-12-08
+
+### Corregido
+- «Actualizar motor» fallaba con «el servidor respondió 403» cuando la red agotaba el límite de la API de GitHub (60 consultas por hora sin cuenta, compartidas con cualquier otro programa de la misma conexión). El motor y FFmpeg se descargan ahora de las rutas públicas de github.com, sin ese límite, y se siguen verificando con el SHA-256 que publica cada release.
+- Si el motor ya está en la última versión, no se vuelve a descargar.
+
 ## [1.4.0] - 2026-12-04
 
 ### Cambiado

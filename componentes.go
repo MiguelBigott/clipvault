@@ -13,16 +13,25 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
+// Los componentes se descargan de las rutas públicas de github.com (no de api.github.com,
+// que limita a 60 consultas por hora y por IP sin autenticar y responde 403 al agotarlas).
+// Cada release publica un archivo de sumas SHA-256 con el que se verifica la descarga.
 const (
-	apiYtdlp  = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
-	apiFfmpeg = "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/tags/latest"
+	repoYtdlp   = "yt-dlp/yt-dlp"
+	sumasYtdlp  = "SHA2-256SUMS"
+	repoFfmpeg  = "yt-dlp/FFmpeg-Builds"
+	tagFfmpeg   = "latest"
+	sumasFfmpeg = "checksums.sha256"
 )
+
+var etiquetaValida = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 type Componentes struct {
 	app *App
@@ -278,7 +287,11 @@ func (c *Componentes) instalar() error {
 	y, f := c.Rutas()
 	if y == "" {
 		c.avance("motor", 0)
-		if err := descargarVerificado(apiYtdlp, "yt-dlp.exe", filepath.Join(dir, "yt-dlp.exe"), 50<<20, func(p float64) {
+		tag, err := ultimaVersion(repoYtdlp)
+		if err != nil {
+			return err
+		}
+		if err := descargarVerificado(repoYtdlp, tag, sumasYtdlp, "yt-dlp.exe", filepath.Join(dir, "yt-dlp.exe"), 50<<20, func(p float64) {
 			c.avance("motor", p)
 		}); err != nil {
 			return err
@@ -287,7 +300,7 @@ func (c *Componentes) instalar() error {
 	if f == "" {
 		zipPath := filepath.Join(dir, "ffmpeg.zip")
 		c.avance("ffmpeg", 0)
-		if err := descargarVerificado(apiFfmpeg, "ffmpeg-master-latest-win64-gpl.zip", zipPath, 500<<20, func(p float64) {
+		if err := descargarVerificado(repoFfmpeg, tagFfmpeg, sumasFfmpeg, "ffmpeg-master-latest-win64-gpl.zip", zipPath, 500<<20, func(p float64) {
 			c.avance("ffmpeg", p)
 		}); err != nil {
 			return err
@@ -319,9 +332,9 @@ func (e *escritorProgreso) Write(datos []byte) (int, error) {
 	return n, err
 }
 
-func descargarVerificado(apiURL, nombre, destino string, maxBytes int64, progreso func(float64)) error {
-	cli := &http.Client{
-		Timeout: 30 * time.Minute,
+func clienteDescargas(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" || len(via) >= 10 {
 				return errors.New("redirección de descarga no válida")
@@ -329,66 +342,101 @@ func descargarVerificado(apiURL, nombre, destino string, maxBytes int64, progres
 			return nil
 		},
 	}
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+}
+
+func pedir(cli *http.Client, dir string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, dir, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "ClipVault")
-	meta, err := cli.Do(req)
+	resp, err := cli.Do(req)
 	if err != nil {
-		return msj("sinConexionDescargas")
+		return nil, msj("sinConexionDescargas")
 	}
-	if meta.StatusCode != http.StatusOK {
-		meta.Body.Close()
-		return msj("servidorRespondio", "codigo", strconv.Itoa(meta.StatusCode))
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.Scheme != "https" {
+		resp.Body.Close()
+		return nil, msj("servidorRespondio", "codigo", strconv.Itoa(resp.StatusCode))
 	}
-	var release struct {
-		Assets []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-			Size   int64  `json:"size"`
-		} `json:"assets"`
+	return resp, nil
+}
+
+// ultimaVersion lee la etiqueta de la última release estable siguiendo a mano la redirección
+// de github.com/<repo>/releases/latest → /releases/tag/<etiqueta>, sin pasar por la API.
+func ultimaVersion(repo string) (string, error) {
+	cli := &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	decodeErr := json.NewDecoder(io.LimitReader(meta.Body, 2<<20)).Decode(&release)
-	meta.Body.Close()
-	if decodeErr != nil {
-		return decodeErr
-	}
-	var assetURL, expected string
-	var expectedSize int64
-	for _, asset := range release.Assets {
-		if asset.Name == nombre {
-			assetURL, expected, expectedSize = asset.URL, asset.Digest, asset.Size
-			break
-		}
-	}
-	asset, err := url.Parse(assetURL)
-	if err != nil || asset.Scheme != "https" || asset.Host != "github.com" ||
-		!strings.HasPrefix(expected, "sha256:") || len(expected) != len("sha256:")+64 ||
-		expectedSize <= 0 || expectedSize > maxBytes {
-		return errors.New("release sin checksum SHA-256 válido o fuera del tamaño permitido")
-	}
-	expected = strings.TrimPrefix(expected, "sha256:")
-	if _, err := hex.DecodeString(expected); err != nil {
-		return errors.New("checksum SHA-256 inválido")
-	}
-	downloadReq, err := http.NewRequest(http.MethodGet, assetURL, nil)
+	req, err := http.NewRequest(http.MethodGet, "https://github.com/"+repo+"/releases/latest", nil)
 	if err != nil {
-		return err
+		return "", err
 	}
-	resp, err := cli.Do(downloadReq)
+	req.Header.Set("User-Agent", "ClipVault")
+	resp, err := cli.Do(req)
 	if err != nil {
-		return msj("sinConexionDescargas")
+		return "", msj("sinConexionDescargas")
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return "", msj("servidorRespondio", "codigo", strconv.Itoa(resp.StatusCode))
+	}
+	loc, err := resp.Location()
+	prefijo := "/" + repo + "/releases/tag/"
+	if err != nil || loc.Scheme != "https" || loc.Host != "github.com" || !strings.HasPrefix(loc.Path, prefijo) {
+		return "", errors.New("no se pudo leer la última versión publicada")
+	}
+	tag := strings.TrimPrefix(loc.Path, prefijo)
+	if !etiquetaValida.MatchString(tag) {
+		return "", errors.New("etiqueta de versión no válida")
+	}
+	return tag, nil
+}
+
+// sumaEsperada busca el SHA-256 de nombre en un archivo de sumas con el formato de
+// sha256sum ("<hex>  <archivo>", con «*» opcional delante del archivo).
+func sumaEsperada(cli *http.Client, dir, nombre string) (string, error) {
+	resp, err := pedir(cli, dir)
+	if err != nil {
+		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Request.URL.Scheme != "https" {
-		return msj("servidorRespondio", "codigo", strconv.Itoa(resp.StatusCode))
+	datos, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", msj("sinConexionDescargas")
 	}
-	if resp.ContentLength > maxBytes || (resp.ContentLength >= 0 && resp.ContentLength != expectedSize) {
-		return errors.New("tamaño de descarga inesperado")
+	for _, linea := range strings.Split(string(datos), "\n") {
+		campos := strings.Fields(linea)
+		if len(campos) != 2 || strings.TrimPrefix(campos[1], "*") != nombre || len(campos[0]) != 64 {
+			continue
+		}
+		if _, err := hex.DecodeString(campos[0]); err != nil {
+			return "", errors.New("checksum SHA-256 inválido")
+		}
+		return strings.ToLower(campos[0]), nil
 	}
+	return "", errors.New("la release no publica un checksum SHA-256 para " + nombre)
+}
+
+func descargarVerificado(repo, tag, sumas, nombre, destino string, maxBytes int64, progreso func(float64)) error {
+	if !etiquetaValida.MatchString(tag) {
+		return errors.New("etiqueta de versión no válida")
+	}
+	base := "https://github.com/" + repo + "/releases/download/" + url.PathEscape(tag) + "/"
+	cli := clienteDescargas(30 * time.Minute)
+	expected, err := sumaEsperada(cli, base+sumas, nombre)
+	if err != nil {
+		return err
+	}
+	resp, err := pedir(cli, base+url.PathEscape(nombre))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength > maxBytes {
+		return errors.New("descarga supera el tamaño permitido")
+	}
+	expectedSize := resp.ContentLength // -1 si el servidor no lo indica
 	if err := os.MkdirAll(filepath.Dir(destino), 0o700); err != nil {
 		return err
 	}
@@ -404,7 +452,7 @@ func descargarVerificado(apiURL, nombre, destino string, maxBytes int64, progres
 	if copyErr == nil && total > maxBytes {
 		copyErr = errors.New("descarga supera el tamaño permitido")
 	}
-	if copyErr == nil && total != expectedSize {
+	if copyErr == nil && expectedSize >= 0 && total != expectedSize {
 		copyErr = errors.New("descarga incompleta")
 	}
 	if copyErr == nil && !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), expected) {
@@ -486,9 +534,12 @@ func (c *Componentes) ActualizarEnSegundoPlano() {
 		}
 		destino := filepath.Join(c.carpeta(), "yt-dlp.exe")
 		c.avance("reciente", 0)
-		err := descargarVerificado(apiYtdlp, "yt-dlp.exe", destino, 50<<20, func(p float64) {
-			c.avance("reciente", p)
-		})
+		tag, err := ultimaVersion(repoYtdlp)
+		if err == nil && tag != antes {
+			err = descargarVerificado(repoYtdlp, tag, sumasYtdlp, "yt-dlp.exe", destino, 50<<20, func(p float64) {
+				c.avance("reciente", p)
+			})
+		}
 		c.Refrescar()
 		if err != nil {
 			c.terminar(msj("motorFallo").conCausa(err), true)
